@@ -1,5 +1,8 @@
 const STORAGE_KEY = "purrrCaptionLibraryV2";
 const BACKUP_FILE_NAME = "purrr-caption-library-backup.json";
+const BGM_DB_NAME = "purrrBgmLibraryV1";
+const BGM_STORE_NAME = "bgmFiles";
+const AUDIO_FILE_PATTERN = /\.(mp3|wav|m4a|aac|ogg|oga|flac|webm)$/i;
 
 const captionCategories = [
   { id: "sad", label: "悲惨类" },
@@ -18,6 +21,16 @@ const emojiCategories = [
   { id: "funny", label: "搞笑反应" },
   { id: "sparkle", label: "闪光/可爱" },
   { id: "kaomoji", label: "常用颜文字" },
+  { id: "common", label: "常用" }
+];
+
+const bgmCategories = [
+  { id: "sad", label: "悲惨类" },
+  { id: "healing", label: "治愈类" },
+  { id: "funny", label: "搞笑类" },
+  { id: "contrast", label: "反差类" },
+  { id: "feeding", label: "投喂类" },
+  { id: "rescue", label: "生病/救助类" },
   { id: "common", label: "常用" }
 ];
 
@@ -126,19 +139,29 @@ const els = {
   resetDataBtn: document.querySelector("#resetDataBtn"),
   addCaptionBtn: document.querySelector("#addCaptionBtn"),
   addEmojiBtn: document.querySelector("#addEmojiBtn"),
+  addBgmBtn: document.querySelector("#addBgmBtn"),
+  selectBgmBtn: document.querySelector("#selectBgmBtn"),
+  bgmFileInput: document.querySelector("#bgmFileInput"),
+  bgmDropZone: document.querySelector("#bgmDropZone"),
   captionSearch: document.querySelector("#captionSearch"),
   emojiSearch: document.querySelector("#emojiSearch"),
+  bgmSearch: document.querySelector("#bgmSearch"),
   captionCategoryChips: document.querySelector("#captionCategoryChips"),
   emojiCategoryChips: document.querySelector("#emojiCategoryChips"),
+  bgmCategoryChips: document.querySelector("#bgmCategoryChips"),
   captionStats: document.querySelector("#captionStats"),
   emojiStats: document.querySelector("#emojiStats"),
+  bgmStats: document.querySelector("#bgmStats"),
   captionList: document.querySelector("#captionList"),
   emojiList: document.querySelector("#emojiList"),
+  bgmList: document.querySelector("#bgmList"),
   modal: document.querySelector("#itemModal"),
   modalTitle: document.querySelector("#modalTitle"),
   itemForm: document.querySelector("#itemForm"),
   contentLabel: document.querySelector("#contentLabel"),
   itemContent: document.querySelector("#itemContent"),
+  bgmFileField: document.querySelector("#bgmFileField"),
+  itemBgmFile: document.querySelector("#itemBgmFile"),
   hashtagsField: document.querySelector("#hashtagsField"),
   itemHashtags: document.querySelector("#itemHashtags"),
   itemCategory: document.querySelector("#itemCategory"),
@@ -150,6 +173,8 @@ const els = {
 
 let appData = loadAppData();
 let modalMode = { type: "caption", id: null };
+let bgmObjectUrls = [];
+let bgmRenderToken = 0;
 
 function createDefaultData() {
   const now = new Date().toISOString();
@@ -177,15 +202,18 @@ function createDefaultData() {
   );
 
   return {
-    version: 2,
+    version: 3,
     captionCategories,
     emojiCategories,
+    bgmCategories,
     captionItems,
     emojiItems,
+    bgmItems: [],
     settings: {
       activeTab: "captions",
       selectedCaptionCategory: "all",
       selectedEmojiCategory: "all",
+      selectedBgmCategory: "all",
       lastBackupTime: ""
     }
   };
@@ -211,11 +239,13 @@ function sanitizeData(data) {
   const fallback = createDefaultData();
   if (!data || typeof data !== "object") return fallback;
   return {
-    version: 2,
+    version: 3,
     captionCategories: validateCategories(data.captionCategories, captionCategories),
     emojiCategories: validateCategories(data.emojiCategories, emojiCategories),
+    bgmCategories: validateCategories(data.bgmCategories, bgmCategories),
     captionItems: Array.isArray(data.captionItems) ? data.captionItems.map(normalizeCaptionItem).filter(Boolean) : fallback.captionItems,
     emojiItems: Array.isArray(data.emojiItems) ? data.emojiItems.map(normalizeEmojiItem).filter(Boolean) : fallback.emojiItems,
+    bgmItems: Array.isArray(data.bgmItems) ? data.bgmItems.map(normalizeBgmItem).filter(Boolean) : fallback.bgmItems,
     settings: {
       ...fallback.settings,
       ...(data.settings && typeof data.settings === "object" ? data.settings : {})
@@ -254,6 +284,21 @@ function normalizeEmojiItem(item) {
   };
 }
 
+function normalizeBgmItem(item) {
+  if (!item || (typeof item.title !== "string" && typeof item.fileName !== "string")) return null;
+  return {
+    id: typeof item.id === "string" ? item.id : makeId("bgm"),
+    category: typeof item.category === "string" ? item.category : "common",
+    title: typeof item.title === "string" ? item.title : stripExtension(item.fileName),
+    fileName: typeof item.fileName === "string" ? item.fileName : "",
+    mimeType: typeof item.mimeType === "string" ? item.mimeType : "audio/mpeg",
+    size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
+    favorite: Boolean(item.favorite),
+    createdAt: item.createdAt || new Date().toISOString(),
+    updatedAt: item.updatedAt || new Date().toISOString()
+  };
+}
+
 function saveData(message = "已自动保存", show = false) {
   appData.settings.lastBackupTime = new Date().toISOString();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
@@ -267,7 +312,7 @@ function setStatus(message) {
 }
 
 function makeId(prefix) {
-  if (crypto && crypto.randomUUID) return `${prefix}-${crypto.randomUUID()}`;
+  if (window.crypto && window.crypto.randomUUID) return `${prefix}-${window.crypto.randomUUID()}`;
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
@@ -291,11 +336,23 @@ function bindEvents() {
 
   els.addCaptionBtn.addEventListener("click", () => openItemModal("caption"));
   els.addEmojiBtn.addEventListener("click", () => openItemModal("emoji"));
+  els.addBgmBtn.addEventListener("click", () => openItemModal("bgm"));
+  els.selectBgmBtn.addEventListener("click", () => els.bgmFileInput.click());
+  els.bgmFileInput.addEventListener("change", async (event) => {
+    await handleBgmFiles(event.target.files);
+    els.bgmFileInput.value = "";
+  });
+
+  bindBgmDropZone();
+
   els.captionSearch.addEventListener("input", renderCaptions);
   els.emojiSearch.addEventListener("input", renderEmoji);
+  els.bgmSearch.addEventListener("input", renderBgm);
 
   els.captionList.addEventListener("click", handleCaptionAction);
   els.emojiList.addEventListener("click", handleEmojiAction);
+  els.bgmList.addEventListener("click", handleBgmAction);
+  els.bgmList.addEventListener("dragstart", handleBgmDragStart);
 
   els.closeModalBtn.addEventListener("click", closeModal);
   els.cancelModalBtn.addEventListener("click", closeModal);
@@ -305,12 +362,31 @@ function bindEvents() {
   els.itemForm.addEventListener("submit", saveModalItem);
 }
 
+function bindBgmDropZone() {
+  ["dragenter", "dragover"].forEach((eventName) => {
+    els.bgmDropZone.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      els.bgmDropZone.classList.add("drag-over");
+    });
+  });
+
+  ["dragleave", "drop"].forEach((eventName) => {
+    els.bgmDropZone.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      if (eventName === "drop") handleBgmFiles(event.dataTransfer.files);
+      els.bgmDropZone.classList.remove("drag-over");
+    });
+  });
+}
+
 function renderAll() {
   renderTabs();
   renderCategoryChips("caption");
   renderCategoryChips("emoji");
+  renderCategoryChips("bgm");
   renderCaptions();
   renderEmoji();
+  renderBgm();
 }
 
 function switchTab(tab) {
@@ -329,30 +405,55 @@ function renderTabs() {
 }
 
 function renderCategoryChips(type) {
-  const isCaption = type === "caption";
-  const container = isCaption ? els.captionCategoryChips : els.emojiCategoryChips;
-  const categories = isCaption ? appData.captionCategories : appData.emojiCategories;
-  const selectedKey = isCaption ? "selectedCaptionCategory" : "selectedEmojiCategory";
-  container.innerHTML = "";
+  const config = getCategoryConfig(type);
+  config.container.innerHTML = "";
 
-  [{ id: "all", label: "全部" }, ...categories].forEach((category) => {
+  [{ id: "all", label: "全部" }, ...config.categories].forEach((category) => {
     const button = document.createElement("button");
-    button.className = `chip-button${appData.settings[selectedKey] === category.id ? " active" : ""}`;
+    button.className = `chip-button${appData.settings[config.selectedKey] === category.id ? " active" : ""}`;
     button.type = "button";
     button.textContent = category.label;
     button.addEventListener("click", () => {
-      appData.settings[selectedKey] = category.id;
+      appData.settings[config.selectedKey] = category.id;
       saveData("已自动保存");
       renderCategoryChips(type);
-      isCaption ? renderCaptions() : renderEmoji();
+      config.render();
     });
-    container.append(button);
+    config.container.append(button);
   });
 }
 
+function getCategoryConfig(type) {
+  const configMap = {
+    caption: {
+      container: els.captionCategoryChips,
+      categories: appData.captionCategories,
+      selectedKey: "selectedCaptionCategory",
+      render: renderCaptions
+    },
+    emoji: {
+      container: els.emojiCategoryChips,
+      categories: appData.emojiCategories,
+      selectedKey: "selectedEmojiCategory",
+      render: renderEmoji
+    },
+    bgm: {
+      container: els.bgmCategoryChips,
+      categories: appData.bgmCategories,
+      selectedKey: "selectedBgmCategory",
+      render: renderBgm
+    }
+  };
+  return configMap[type];
+}
+
 function getCategoryLabel(type, id) {
-  const list = type === "caption" ? appData.captionCategories : appData.emojiCategories;
-  return list.find((item) => item.id === id)?.label || "未分类";
+  const listMap = {
+    caption: appData.captionCategories,
+    emoji: appData.emojiCategories,
+    bgm: appData.bgmCategories
+  };
+  return listMap[type].find((item) => item.id === id)?.label || "未分类";
 }
 
 function renderCaptions() {
@@ -455,6 +556,83 @@ function filterEmojiItems() {
     .sort(sortFavoriteThenUpdated);
 }
 
+async function renderBgm() {
+  const token = ++bgmRenderToken;
+  const items = filterBgmItems();
+  cleanupBgmObjectUrls();
+  els.bgmStats.textContent = `共 ${items.length} 个 BGM · 音频保存在当前浏览器本地`;
+  els.bgmList.innerHTML = "";
+
+  if (!items.length) {
+    els.bgmList.innerHTML = `<div class="empty-state">还没有匹配的 BGM。可以把音频拖进上方区域，或点击「新增 BGM」。</div>`;
+    return;
+  }
+
+  const cards = [];
+  for (const item of items) {
+    const blob = await getBgmBlob(item.id).catch(() => null);
+    if (token !== bgmRenderToken) return;
+    const card = document.createElement("article");
+    card.className = "bgm-card";
+    card.dataset.id = item.id;
+    card.dataset.fileName = getBgmDownloadName(item);
+    card.dataset.mimeType = item.mimeType || "audio/mpeg";
+    card.dataset.title = item.title;
+
+    let audioMarkup = `<div class="missing-audio">当前浏览器里没有找到这个音频文件。可以重新上传音频，或导入包含 BGM 文件的新备份。</div>`;
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      bgmObjectUrls.push(url);
+      card.draggable = true;
+      card.dataset.downloadUrl = url;
+      audioMarkup = `<audio controls preload="metadata" src="${url}"></audio>`;
+    }
+
+    card.innerHTML = `
+      <div class="card-topline">
+        <div class="tag-stack">
+          <span class="category-tag">${escapeHTML(getCategoryLabel("bgm", item.category))}</span>
+          ${item.favorite ? `<span class="favorite-tag">常用</span>` : ""}
+        </div>
+      </div>
+      <div>
+        <p class="bgm-title">${escapeHTML(item.title || stripExtension(item.fileName) || "未命名 BGM")}</p>
+        <p class="bgm-meta">${escapeHTML(item.fileName || "未命名文件")} · ${formatBytes(item.size)}</p>
+      </div>
+      ${audioMarkup}
+      <div class="card-actions">
+        <button class="copy-button" type="button" data-action="download" data-id="${item.id}" ${blob ? "" : "disabled"}>下载音频</button>
+        <button class="copy-button" type="button" data-action="copy-name" data-id="${item.id}">复制名称</button>
+        <button class="edit-button" type="button" data-action="toggle-favorite" data-id="${item.id}">${item.favorite ? "取消常用" : "标记常用"}</button>
+        <button class="edit-button" type="button" data-action="edit" data-id="${item.id}">编辑</button>
+        <button class="danger-button" type="button" data-action="delete" data-id="${item.id}">删除</button>
+      </div>
+    `;
+    cards.push(card);
+  }
+
+  if (token !== bgmRenderToken) return;
+  els.bgmList.replaceChildren(...cards);
+}
+
+function filterBgmItems() {
+  const keyword = els.bgmSearch.value.trim().toLowerCase();
+  const category = appData.settings.selectedBgmCategory;
+  return appData.bgmItems
+    .filter((item) => category === "all" || item.category === category)
+    .filter((item) => {
+      if (!keyword) return true;
+      const text = [
+        item.title,
+        item.fileName,
+        getCategoryLabel("bgm", item.category),
+        item.favorite ? "常用" : ""
+      ].join(" ").toLowerCase();
+      return text.includes(keyword);
+    })
+    .sort(sortFavoriteThenUpdated);
+}
+
 function sortFavoriteThenUpdated(a, b) {
   if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
   return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
@@ -496,28 +674,87 @@ function handleEmojiAction(event) {
   if (button.dataset.action === "delete") deleteItem("emoji", item.id);
 }
 
+async function handleBgmAction(event) {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const item = appData.bgmItems.find((bgm) => bgm.id === button.dataset.id);
+  if (!item) return;
+
+  if (button.dataset.action === "download") await downloadBgm(item);
+  if (button.dataset.action === "copy-name") copyText(item.title || stripExtension(item.fileName));
+  if (button.dataset.action === "toggle-favorite") {
+    item.favorite = !item.favorite;
+    item.updatedAt = new Date().toISOString();
+    saveData("已自动保存", true);
+    renderBgm();
+  }
+  if (button.dataset.action === "edit") openItemModal("bgm", item.id);
+  if (button.dataset.action === "delete") deleteItem("bgm", item.id);
+}
+
+function handleBgmDragStart(event) {
+  const card = event.target.closest(".bgm-card[draggable='true']");
+  if (!card || !card.dataset.downloadUrl) return;
+  const fileName = card.dataset.fileName || "purrr-bgm.mp3";
+  const mimeType = card.dataset.mimeType || "audio/mpeg";
+  event.dataTransfer.effectAllowed = "copy";
+  event.dataTransfer.setData("DownloadURL", `${mimeType}:${fileName}:${card.dataset.downloadUrl}`);
+  event.dataTransfer.setData("text/uri-list", card.dataset.downloadUrl);
+  event.dataTransfer.setData("text/plain", card.dataset.title || fileName);
+}
+
 function openItemModal(type, id = null) {
   modalMode = { type, id };
-  const isCaption = type === "caption";
-  const list = isCaption ? appData.captionItems : appData.emojiItems;
+  const list = getItemsByType(type);
   const item = id ? list.find((entry) => entry.id === id) : null;
+  const isCaption = type === "caption";
+  const isEmoji = type === "emoji";
+  const isBgm = type === "bgm";
 
-  els.modalTitle.textContent = id ? (isCaption ? "编辑文案" : "编辑 Emoji") : (isCaption ? "新增文案" : "新增 Emoji");
-  els.contentLabel.textContent = isCaption ? "英文 TikTok Caption" : "Emoji / 颜文字";
+  els.modalTitle.textContent = getModalTitle(type, Boolean(id));
+  els.contentLabel.textContent = isCaption ? "英文 TikTok Caption" : isEmoji ? "Emoji / 颜文字" : "BGM 名称";
   els.hashtagsField.classList.toggle("hidden", !isCaption);
-  els.itemContent.rows = isCaption ? 5 : 3;
-  els.itemContent.placeholder = isCaption ? "输入英文 caption..." : "输入 emoji、组合或颜文字...";
-  els.itemContent.value = item ? (isCaption ? item.caption : item.content) : "";
+  els.bgmFileField.classList.toggle("hidden", !isBgm);
+  els.itemContent.rows = isCaption ? 5 : isEmoji ? 3 : 2;
+  els.itemContent.placeholder = isCaption ? "输入英文 caption..." : isEmoji ? "输入 emoji、组合或颜文字..." : "输入 BGM 名称，留空则使用文件名...";
+  els.itemContent.value = item ? getItemMainText(type, item) : "";
   els.itemHashtags.value = item && isCaption ? item.hashtags : "";
   els.itemFavorite.checked = item ? item.favorite : false;
+  els.itemBgmFile.value = "";
 
   renderModalCategories(type, item?.category);
   els.modal.classList.remove("hidden");
   els.itemContent.focus();
 }
 
+function getModalTitle(type, isEditing) {
+  const labels = {
+    caption: "文案",
+    emoji: "Emoji",
+    bgm: "BGM"
+  };
+  return `${isEditing ? "编辑" : "新增"}${labels[type]}`;
+}
+
+function getItemsByType(type) {
+  if (type === "caption") return appData.captionItems;
+  if (type === "emoji") return appData.emojiItems;
+  return appData.bgmItems;
+}
+
+function getItemMainText(type, item) {
+  if (type === "caption") return item.caption;
+  if (type === "emoji") return item.content;
+  return item.title || stripExtension(item.fileName);
+}
+
 function renderModalCategories(type, selected) {
-  const categories = type === "caption" ? appData.captionCategories : appData.emojiCategories;
+  const categoryMap = {
+    caption: appData.captionCategories,
+    emoji: appData.emojiCategories,
+    bgm: appData.bgmCategories
+  };
+  const categories = categoryMap[type];
   els.itemCategory.innerHTML = categories.map((category) => {
     const isSelected = (selected || categories[0].id) === category.id;
     return `<option value="${escapeHTML(category.id)}"${isSelected ? " selected" : ""}>${escapeHTML(category.label)}</option>`;
@@ -527,11 +764,18 @@ function renderModalCategories(type, selected) {
 function closeModal() {
   els.modal.classList.add("hidden");
   els.itemForm.reset();
+  els.bgmFileField.classList.add("hidden");
+  els.hashtagsField.classList.remove("hidden");
   modalMode = { type: "caption", id: null };
 }
 
-function saveModalItem(event) {
+async function saveModalItem(event) {
   event.preventDefault();
+  if (modalMode.type === "bgm") {
+    await saveBgmModalItem();
+    return;
+  }
+
   const now = new Date().toISOString();
   const isCaption = modalMode.type === "caption";
   const list = isCaption ? appData.captionItems : appData.emojiItems;
@@ -578,19 +822,121 @@ function saveModalItem(event) {
   isCaption ? renderCaptions() : renderEmoji();
 }
 
-function deleteItem(type, id) {
-  const isCaption = type === "caption";
-  const message = isCaption ? "确定删除这条文案吗？" : "确定删除这个 Emoji / 颜文字吗？";
-  if (!confirm(message)) return;
+async function saveBgmModalItem() {
+  const now = new Date().toISOString();
+  const file = els.itemBgmFile.files?.[0];
+  const titleFromInput = els.itemContent.value.trim();
 
-  if (isCaption) {
+  if (file && !isAudioFile(file)) {
+    showToast("请选择音频文件");
+    return;
+  }
+
+  if (!modalMode.id && !file && !titleFromInput) {
+    showToast("请先选择音频文件");
+    return;
+  }
+
+  const existing = modalMode.id ? appData.bgmItems.find((entry) => entry.id === modalMode.id) : null;
+  const item = existing || {
+    id: makeId("bgm"),
+    createdAt: now
+  };
+
+  if (file) {
+    try {
+      await putBgmBlob(item.id, file);
+    } catch {
+      showToast("BGM 保存失败，可能是浏览器存储空间不足");
+      return;
+    }
+    item.fileName = file.name;
+    item.mimeType = file.type || guessAudioMime(file.name);
+    item.size = file.size;
+  }
+
+  item.title = titleFromInput || stripExtension(item.fileName) || "未命名 BGM";
+  item.category = els.itemCategory.value;
+  item.favorite = els.itemFavorite.checked;
+  item.updatedAt = now;
+
+  if (!existing) appData.bgmItems.unshift(item);
+  saveData("已自动保存", true);
+  closeModal();
+  renderBgm();
+}
+
+async function deleteItem(type, id) {
+  const messageMap = {
+    caption: "确定删除这条文案吗？",
+    emoji: "确定删除这个 Emoji / 颜文字吗？",
+    bgm: "确定删除这个 BGM 吗？"
+  };
+  if (!confirm(messageMap[type])) return;
+
+  if (type === "caption") {
     appData.captionItems = appData.captionItems.filter((item) => item.id !== id);
     renderCaptions();
-  } else {
+  } else if (type === "emoji") {
     appData.emojiItems = appData.emojiItems.filter((item) => item.id !== id);
     renderEmoji();
+  } else {
+    appData.bgmItems = appData.bgmItems.filter((item) => item.id !== id);
+    await deleteBgmBlob(id).catch(() => {});
+    renderBgm();
   }
   saveData("已自动保存", true);
+}
+
+async function handleBgmFiles(fileList) {
+  const files = Array.from(fileList || []).filter(isAudioFile);
+  if (!files.length) {
+    showToast("没有识别到音频文件");
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const selectedCategory = appData.settings.selectedBgmCategory;
+  const category = selectedCategory && selectedCategory !== "all" ? selectedCategory : "common";
+
+  try {
+    for (const file of files) {
+      const id = makeId("bgm");
+      await putBgmBlob(id, file);
+      appData.bgmItems.unshift({
+        id,
+        category,
+        title: stripExtension(file.name),
+        fileName: file.name,
+        mimeType: file.type || guessAudioMime(file.name),
+        size: file.size,
+        favorite: category === "common",
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+    saveData(`已添加 ${files.length} 个 BGM`, true);
+    renderBgm();
+  } catch {
+    showToast("BGM 保存失败，可能是浏览器存储空间不足");
+  }
+}
+
+async function downloadBgm(item) {
+  const blob = await getBgmBlob(item.id).catch(() => null);
+  if (!blob) {
+    showToast("当前浏览器里没有这个音频文件");
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = getBgmDownloadName(item);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+  showToast("已开始下载音频");
 }
 
 async function copyText(text) {
@@ -619,9 +965,10 @@ function fallbackCopy(text) {
   textarea.remove();
 }
 
-function exportData() {
+async function exportData() {
   saveData("导出前已保存");
-  const json = JSON.stringify(appData, null, 2);
+  const exportPayload = await buildExportPayload();
+  const json = JSON.stringify(exportPayload, null, 2);
   const blob = new Blob([json], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -634,12 +981,25 @@ function exportData() {
   showToast("已导出数据");
 }
 
+async function buildExportPayload() {
+  const payload = JSON.parse(JSON.stringify(appData));
+  payload.exportedAt = new Date().toISOString();
+  payload.bgmFiles = {};
+
+  for (const item of payload.bgmItems || []) {
+    const blob = await getBgmBlob(item.id).catch(() => null);
+    if (blob) payload.bgmFiles[item.id] = await blobToDataURL(blob);
+  }
+
+  return payload;
+}
+
 function importData(event) {
   const file = event.target.files?.[0];
   if (!file) return;
 
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const parsed = JSON.parse(String(reader.result || ""));
       if (!isValidImport(parsed)) {
@@ -648,6 +1008,7 @@ function importData(event) {
       }
       if (!confirm("导入后将覆盖当前本地数据，是否继续？")) return;
       appData = sanitizeData(parsed);
+      await restoreBgmFiles(parsed);
       saveData("导入成功，已保存", true);
       renderAll();
     } catch {
@@ -668,9 +1029,37 @@ function isValidImport(data) {
   );
 }
 
+async function restoreBgmFiles(parsed) {
+  await clearBgmBlobs().catch(() => {});
+  const files = parsed && typeof parsed.bgmFiles === "object" && parsed.bgmFiles ? parsed.bgmFiles : {};
+  for (const item of appData.bgmItems) {
+    const dataUrl = files[item.id];
+    if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
+      await putBgmBlob(item.id, dataURLToBlob(dataUrl)).catch(() => {});
+    }
+  }
+}
+
 async function shareData() {
   saveData("分享前已保存");
-  const json = JSON.stringify(appData, null, 2);
+  const exportPayload = await buildExportPayload();
+  const json = JSON.stringify(exportPayload, null, 2);
+  const fileBlob = new Blob([json], { type: "application/json" });
+  const shareFile = new File([fileBlob], BACKUP_FILE_NAME, { type: "application/json" });
+
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+    try {
+      await navigator.share({
+        title: "Purrr 文案素材库备份",
+        files: [shareFile]
+      });
+      showToast("已打开分享");
+      return;
+    } catch {
+      // 取消分享时继续走复制 fallback，避免用户以为数据丢了。
+    }
+  }
+
   if (navigator.share) {
     try {
       await navigator.share({
@@ -680,21 +1069,158 @@ async function shareData() {
       showToast("已打开分享");
       return;
     } catch {
-      // User cancellation should fall back quietly to copy.
+      // 取消分享时继续走复制 fallback。
     }
   }
+
   await copyText(json);
   showToast("已复制分享数据");
 }
 
-function resetDefaults() {
-  const first = confirm("恢复默认数据会覆盖当前本地文案和 Emoji，是否继续？");
+async function resetDefaults() {
+  const first = confirm("恢复默认数据会覆盖当前本地文案、Emoji 和 BGM，是否继续？");
   if (!first) return;
   const second = confirm("请再次确认：当前自定义内容会被默认数据替换。");
   if (!second) return;
   appData = createDefaultData();
+  await clearBgmBlobs().catch(() => {});
   saveData("已恢复默认数据", true);
   renderAll();
+}
+
+function openBgmDB() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) {
+      reject(new Error("当前浏览器不支持本地音频保存"));
+      return;
+    }
+
+    const request = indexedDB.open(BGM_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(BGM_STORE_NAME)) {
+        db.createObjectStore(BGM_STORE_NAME, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("BGM 数据库打开失败"));
+  });
+}
+
+async function withBgmStore(mode, action) {
+  const db = await openBgmDB();
+  return new Promise((resolve, reject) => {
+    let result;
+    const transaction = db.transaction(BGM_STORE_NAME, mode);
+    const store = transaction.objectStore(BGM_STORE_NAME);
+    const request = action(store);
+
+    if (request) {
+      request.onsuccess = () => {
+        result = request.result;
+      };
+      request.onerror = () => reject(request.error || new Error("BGM 数据操作失败"));
+    }
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve(result);
+    };
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error || new Error("BGM 数据操作失败"));
+    };
+    transaction.onabort = () => {
+      db.close();
+      reject(transaction.error || new Error("BGM 数据操作中断"));
+    };
+  });
+}
+
+function putBgmBlob(id, blob) {
+  return withBgmStore("readwrite", (store) => store.put({ id, blob }));
+}
+
+async function getBgmBlob(id) {
+  const record = await withBgmStore("readonly", (store) => store.get(id));
+  return record?.blob || null;
+}
+
+function deleteBgmBlob(id) {
+  return withBgmStore("readwrite", (store) => store.delete(id));
+}
+
+function clearBgmBlobs() {
+  return withBgmStore("readwrite", (store) => store.clear());
+}
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function dataURLToBlob(dataUrl) {
+  const [header, body] = dataUrl.split(",");
+  const mimeMatch = header.match(/^data:(.*?);base64$/);
+  const mimeType = mimeMatch?.[1] || "audio/mpeg";
+  const binary = atob(body || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+function isAudioFile(file) {
+  return Boolean(file && (file.type.startsWith("audio/") || AUDIO_FILE_PATTERN.test(file.name)));
+}
+
+function guessAudioMime(fileName = "") {
+  const extension = fileName.split(".").pop()?.toLowerCase();
+  const mimeMap = {
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    m4a: "audio/mp4",
+    aac: "audio/aac",
+    ogg: "audio/ogg",
+    oga: "audio/ogg",
+    flac: "audio/flac",
+    webm: "audio/webm"
+  };
+  return mimeMap[extension] || "audio/mpeg";
+}
+
+function stripExtension(fileName = "") {
+  return String(fileName).replace(/\.[^/.]+$/, "");
+}
+
+function getBgmDownloadName(item) {
+  if (item.fileName) return item.fileName;
+  const baseName = item.title || "purrr-bgm";
+  const extension = (item.mimeType || "").includes("wav") ? "wav" : "mp3";
+  return `${baseName}.${extension}`;
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes);
+  if (!value) return "大小未知";
+  const units = ["B", "KB", "MB", "GB"];
+  let size = value;
+  let unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+  return `${size.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
+
+function cleanupBgmObjectUrls() {
+  bgmObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+  bgmObjectUrls = [];
 }
 
 function showToast(message) {

@@ -20,6 +20,7 @@
       <nav class="tabs" aria-label="主导航">
         <button class="tab-button active" type="button" data-tab="captions">文案</button>
         <button class="tab-button" type="button" data-tab="emoji">Emoji</button>
+        <button class="tab-button" type="button" data-tab="bgm">BGM</button>
       </nav>
 
       <div class="data-actions" aria-label="数据管理">
@@ -38,7 +39,7 @@
       <section class="workspace active" id="captionsPanel" data-panel="captions" aria-labelledby="captionsTitle">
         <div class="workspace-head">
           <div>
-            <p class="section-kicker">Caption Library</p>
+            <p class="section-kicker">文案快捷库</p>
             <h2 id="captionsTitle">文案库</h2>
           </div>
           <button class="primary-button" type="button" id="addCaptionBtn">新增文案</button>
@@ -59,7 +60,7 @@
       <section class="workspace" id="emojiPanel" data-panel="emoji" aria-labelledby="emojiTitle">
         <div class="workspace-head">
           <div>
-            <p class="section-kicker">Emoji & Kaomoji</p>
+            <p class="section-kicker">Emoji 快捷库</p>
             <h2 id="emojiTitle">Emoji 库</h2>
           </div>
           <button class="primary-button" type="button" id="addEmojiBtn">新增 Emoji</button>
@@ -76,6 +77,37 @@
         <div class="stats-line" id="emojiStats"></div>
         <div class="emoji-grid" id="emojiList"></div>
       </section>
+
+      <section class="workspace" id="bgmPanel" data-panel="bgm" aria-labelledby="bgmTitle">
+        <div class="workspace-head">
+          <div>
+            <p class="section-kicker">BGM 快捷库</p>
+            <h2 id="bgmTitle">BGM 库</h2>
+          </div>
+          <button class="primary-button" type="button" id="addBgmBtn">新增 BGM</button>
+        </div>
+
+        <div class="drop-zone" id="bgmDropZone">
+          <div>
+            <strong>把 BGM 音频拖到这里</strong>
+            <p>支持 mp3、wav、m4a 等音频。文件会保存到当前浏览器本地数据库。</p>
+            <p class="small-note">拖拽到剪映是否生效取决于浏览器和剪映；最稳方式是点「下载音频」后从下载文件拖入剪映。</p>
+          </div>
+          <button class="soft-button" type="button" id="selectBgmBtn">选择音频</button>
+          <input class="hidden-input" id="bgmFileInput" type="file" accept="audio/*" multiple>
+        </div>
+
+        <div class="toolbar">
+          <label class="search-field">
+            <span>搜索 BGM / 文件名 / 分类</span>
+            <input id="bgmSearch" type="search" placeholder="搜索悲惨、搞笑、feeding、文件名...">
+          </label>
+          <div class="category-strip" id="bgmCategoryChips" aria-label="BGM 分类"></div>
+        </div>
+
+        <div class="stats-line" id="bgmStats"></div>
+        <div class="bgm-grid" id="bgmList"></div>
+      </section>
     </main>
   </div>
 
@@ -88,7 +120,13 @@
 
       <label class="form-field">
         <span id="contentLabel">内容</span>
-        <textarea id="itemContent" rows="5" required></textarea>
+        <textarea id="itemContent" rows="5"></textarea>
+      </label>
+
+      <label class="form-field hidden" id="bgmFileField">
+        <span>BGM 音频文件</span>
+        <input id="itemBgmFile" type="file" accept="audio/*">
+        <small id="bgmFileHint">新增 BGM 时请选择音频；编辑时不选择则保留原文件。</small>
       </label>
 
       <label class="form-field" id="hashtagsField">
